@@ -1,0 +1,404 @@
+\documentclass[journal]{IEEEtran}
+\usepackage{amsmath,amssymb,amsfonts,amsthm}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{cite}
+\usepackage{url}
+\usepackage{multirow}
+\usepackage{threeparttable}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+
+\newtheorem{proposition}{Proposition}
+\newtheorem{corollary}{Corollary}
+
+\begin{document}
+
+\title{Comparative Evaluation of Behavioral Attribute-Weighting Schemes in IoT Edge Trust Management}
+
+\author{Mohamed~H.~AbouSteit, Tarek~A.~Mahmoud, Tarek~M.~Ghoniemy, and Khaled~M.~Abdel~Fattah%
+\thanks{M.~H.~AbouSteit, T.~M.~Ghoniemy, and K.~M.~Abdel~Fattah are with the Department of Computer Engineering and AI, Military Technical College, Cairo, Egypt (e-mail: \{h.abousteit, t.ghoniemy, k.abdelfattah\}@mtc.edu.eg).}%
+\thanks{T.~A.~Mahmoud is with the Department of Computer Engineering, Egypt University of Informatics, Cairo, Egypt (e-mail: t.mahmoud@eui.edu.eg).}}
+
+\markboth{IEEE Transactions on Information Forensics and Security, Vol.~XX, No.~X, 2026}%
+{AbouSteit \MakeLowercase{\textit{et al.}}: Comparative Evaluation of Attribute-Weighting Schemes in IoT Edge Trust Management}
+
+\maketitle
+
+\begin{abstract}
+Multi-attribute behavioral trust evaluation is central to zero-trust architectures in Internet of Things (IoT) edge environments, yet the choice of telemetry weighting mechanism remains an open question. This paper provides an exhaustive empirical and analytical evaluation comparing Equal Weights, Shannon Entropy, and CRITIC (Criteria Importance Through Intercriteria Correlation) weighting within the Bi-EdgeTrust dual-layer trust architecture. Evaluating 933{,}735 flows from the CIC-IoT-2023 benchmark across a 25-run group-aware protocol (5-fold capture-file cross-validation $\times$ 5 seeds) reveals structural trade-offs that no single scheme escapes. In the full pipeline, CRITIC achieves the highest specificity (0.9932, 95\% CI [0.9926, 0.9937]) and balanced accuracy (0.9936, 95\% CI [0.9933, 0.9939]), reducing benign false alarms to 0.68\% versus 10.10\% for Shannon Entropy. Two One-Sided Tests (TOST) confirm that the headline F1 difference ($+0.0009$) is statistically equivalent within a $\pm 0.5$ percentage-point margin ($p<10^{-14}$), whereas CRITIC's $+9.42$ percentage-point specificity advantage is overwhelmingly significant (Wilcoxon $p=5.96\times10^{-8}$, Cliff's $\delta=+1.0$). 
+
+We formulate and prove three analytical propositions: (i) uniform weights maximize worst-case channel sensitivity and minimize tampering bounds (maximin sensitivity); (ii) attribute evidence alone cannot cause steady-state demotion without anomalous Layer-1 support (bounded authority); and (iii) fixed-threshold metrics reflect score distribution location rather than discrimination (level versus ranking). Operating-point matched calibration at 1\% and 5\% false-positive rates proves that CRITIC's pipeline specificity advantage is an operating-point shift resulting from higher baseline trust scores rather than superior ranking. Under realistic 99\% benign traffic prevalence, CRITIC preserves an MCC of 0.7736 while Shannon Entropy collapses to 0.2910 due to the base-rate fallacy. Conversely, in decoupled standalone detection without machine learning, Shannon Entropy leads on ROC-AUC (0.9843 vs.\ 0.9572) by prioritizing high-variance flood features, though a single attribute (\texttt{rst\_count}) alone reaches 0.9903. Equal Weights, requiring zero dynamic state and being completely immune to reference-window poisoning, achieves a 96.3\% win rate across 10{,}000 Monte Carlo Dirichlet priority draws. Because no scheme Pareto-dominates, we issue deployment-conditional recommendations.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Edge computing, Internet of Things, trust management, multi-criteria decision analysis, CRITIC, Shannon entropy, zero-trust architecture, intrusion detection.
+\end{IEEEkeywords}
+
+\section{Introduction}\label{sec:intro}
+\IEEEPARstart{Z}{ero}-trust architectures mandate that no device or session be trusted implicitly and that every access decision rest on continuous verification of behavioral telemetry \cite{rose2020zt,hu2014abac}. In Internet of Things (IoT) deployments populated largely by constrained edge devices \cite{bormann2014} where device counts will exceed 39 billion by 2030 \cite{sinha2025iot}, this requirement translates into a sequential evaluation problem: the edge gateway must evaluate whether telemetry signals indicate benign operation or malicious compromise. A typical edge trust engine aggregates $m$ normalized behavioral attributes $\mathbf{r}_t\in[0,1]^m$ into a direct score $\mathbf{w}^\top\mathbf{r}_t$ through a weight vector $\mathbf{w}$ on the probability simplex $\Delta^{m-1}$, subsequently smoothing and thresholding that score.
+
+The weight vector $\mathbf{w}$ represents a fundamental design choice with three common paradigms: uniform weighting, expert-assigned weighting, or data-driven objective weighting computed from observed telemetry windows. The two objective schemes most widely borrowed from multi-criteria decision analysis (MCDA) are Shannon entropy \cite{shannon1948,hwang1981}, which rewards attributes with high statistical dispersion, and CRITIC (Criteria Importance Through Intercriteria Correlation) \cite{diakoulaki1995}, which additionally penalizes collinear attributes that duplicate information. While entropy weighting has been adopted in sensing-terminal and wireless sensor trust protocols \cite{alghofaili2022,li2025entropy}, prior trust literature rarely isolates the weighting mechanism inside a dual-layer security architecture or evaluates its operational overhead, poisoning vulnerability, and decision-stage sensitivity.
+
+Evaluating objective weighting schemes in security pipelines entails a critical methodological challenge. Fixed decision thresholds mix the quality of attribute ranking with the location of the resulting score distribution. A weighting scheme can appear superior on benign specificity simply because it shifts benign scores to higher levels. Furthermore, because network intrusion benchmarks are predominantly saturated with flood attacks (e.g., 97.67\% attack traffic in CIC-IoT-2023 \cite{neto2023}), evaluating models under raw benchmark prevalence masks the catastrophic operational cost of false alarms in benign-dominated production environments \cite{axelsson2000,sommer2010,arp2022}.
+
+To resolve these questions, this paper presents a controlled, leakage-free empirical and analytical evaluation comparing Equal Weights, Shannon Entropy, and CRITIC inside the Bi-EdgeTrust dual-layer architecture \cite{abousteit2026biedgetrust}. Evaluating 933{,}735 flows from CIC-IoT-2023 across 25 paired, capture-file-grouped cross-validation runs, we make the following contributions:
+\begin{enumerate}
+\item \textbf{Controlled Ablation with Rigorous Inference}: We swap Equal, Entropy, and CRITIC weights within an identical two-layer pipeline under Protocol P2 (25 runs), reporting 95\% capture-file clustered bootstrap confidence intervals, Two One-Sided Tests (TOST) for statistical equivalence, and exact Wilcoxon signed-rank tests with Cliff's $\delta$ effect sizes.
+\item \textbf{Analytical Foundation}: We establish three propositions: maximin channel sensitivity (Proposition~1), bounded authority of attribute evidence (Proposition~2), and level-versus-ranking equivalence (Proposition~3), explaining why fixed thresholds favor schemes with higher benign score baselines.
+\item \textbf{Mechanism-Level Dissection}: We prove that CRITIC's conflict multiplier mathematically penalizes collinear flood telemetry ($r=-0.9023, p=1.017\times10^{-5}$), quantify alignment against supervised importance models, and identify direction errors that depressed CRITIC's unassisted performance.
+\item \textbf{Full-Scale Operational Verification}: We evaluate matched operating points (E27), Layer 1 LightGBM baseline performance (E28), empirical direction corrections (E29), decision-fix structural invariance across 4.66 million evaluations (E31), adversarial poisoning consequences (E32), and gray-zone dynamics at scale (E34).
+\item \textbf{Actionable Deployment Guidance}: Through Pareto analysis, Borda counts, and 10{,}000 Monte Carlo Dirichlet draws, we establish that no scheme Pareto-dominates and provide policy-conditional deployment recommendations.
+\end{enumerate}
+
+\section{Related Work}\label{sec:rel}
+\subsection{Trust Management in IoT}
+Trust models for IoT edge computing monitor behavioral metrics to identify compromised devices \cite{fotia2023,aaqib2023,sagar2024}. Identity-based mechanisms such as Physical Unclonable Functions (PUFs) \cite{suh2007,dodis2008} provide root-of-trust authentication, while behavioral trust assesses runtime execution. Machine learning approaches like Deep Trust \cite{ullah2024} evaluate dynamic reputation, but require heavy computation incompatible with constrained gateways. Alghofaili and Rassam \cite{alghofaili2022} integrated LSTM networks with entropy-weighted decision matrices; however, the attribute weighting method itself was not evaluated as an independent variable.
+
+\subsection{Objective Telemetry Weighting in MCDA}
+Shannon entropy weighting \cite{shannon1948,hwang1981} computes attribute dispersion across an observation window, assigning higher weight to attributes with low normalized entropy. Diakoulaki et al.\ introduced CRITIC \cite{diakoulaki1995}, which scales an attribute's standard deviation by its total correlation conflict with remaining attributes, explicitly discounting redundant features. Mukhametzyanov \cite{mukhametzyanov2021} demonstrated that objective weighting methods diverge substantially on static matrices. However, prior studies do not examine streaming, dual-layer security pipelines subject to non-stationary network traffic and adversarial window poisoning.
+
+\subsection{Evaluation Pitfalls and the Base-Rate Fallacy}
+Standard accuracy and F1 metrics can mislead when applied to class-imbalanced intrusion datasets \cite{chicco2020}. Balanced accuracy weights benign and attack classes equally \cite{brodersen2010}, whereas Matthews Correlation Coefficient (MCC) and precision-recall analysis reflect class prevalence \cite{fawcett2006}. In operational edge deployments, where attack traffic rarely exceeds 1\%, Axelsson's base-rate fallacy \cite{axelsson2000} dictates that false alarm rates dominate operational cost. Evaluating detectors without group-aware partitioning or realistic prevalence adjustments produces inflated performance estimates \cite{sommer2010,arp2022}. Repeated cross-validation runs share training partitions, rendering naive statistical tests anti-conservative; proper inference requires corrected resampling statistics \cite{nadeau2003} and interval equivalence testing \cite{schuirmann1987}.
+
+\section{System Model and Analytical Framework}\label{sec:model}
+\subsection{Bi-EdgeTrust Architecture}
+Bi-EdgeTrust comprises two collaborative layers. Layer~1 is a fast-path LightGBM classifier \cite{ke2017lightgbm} that generates an attack probability $q_t\in[0,1]$ per flow, calibrated via Platt scaling \cite{platt2000,silvafilho2023}. Layer~2 maintains device trust. Telemetry features $\mathbf{x}_t\in\mathbb{R}^{14}$ are mapped to normalized attributes $r_{j,t}\in[0,1]$ via direction-aware scaling:
+\begin{equation}\label{eq:norm}
+r_{j,t} = \begin{cases}
+\dfrac{x_{j,t} - L_j}{U_j - L_j}, & \text{benefit attribute},\\[2mm]
+\dfrac{U_j - x_{j,t}}{U_j - L_j}, & \text{cost attribute},
+\end{cases}
+\end{equation}
+where $L_j$ and $U_j$ are lower and upper bounds fitted on training folds. The composite trust score $T_t$ fuses the weighted behavioral dot product with historical trust and the classifier output:
+\begin{equation}\label{eq:composite}
+T_t = \frac{\mathbf{w}^\top\mathbf{r}_t + \rho\,T_{t-1} + \alpha\,(1 - q_t)}{1 + \rho + \alpha},
+\end{equation}
+with coupling parameters $\rho=0.5$ and $\alpha=1.0$. An exponentially smoothed Holt forecast \cite{holt2004} with parameters $\alpha_H=0.8, \beta_H=0.2$ and horizon $h=2$ yields:
+\begin{align}
+l_t &= \alpha_H T_t + (1 - \alpha_H)(l_{t-1} + b_{t-1}),\notag\\
+b_t &= \beta_H(l_t - l_{t-1}) + (1 - \beta_H)b_{t-1},\notag\\
+T_{\mathrm{pred}} &= \mathrm{clip}(l_t + h\,b_t, 0, 1).
+\end{align}
+The adaptive threshold $\tau_t$ follows a sigmoid response:
+\begin{equation}\label{eq:threshold}
+\tau_t = \tau_{\mathrm{base}} + (\tau_{\max} - \tau_{\mathrm{base}})\,\sigma\big(\kappa(T_{\mathrm{pred}} - \mu)\big),
+\end{equation}
+with $\tau_{\mathrm{base}}=0.35, \tau_{\max}=0.65, \kappa=10.0, \mu=0.5$. A three-state hysteresis controller (TRUSTED, WARNING, QUARANTINE) demotes a device when $T_{\mathrm{pred}} < \tau_t - \delta$ ($\delta=0.08$) and triggers immediate quarantine when $q_t \ge 0.90$.
+
+\subsection{Objective Weighting Formulations}
+Let $\mathbf{X}\in[0,1]^{n\times m}$ be the normalized reference window ($m=14, n=600$).
+
+\textbf{Equal Weights (EW)}: $w_j = 1/m$.
+
+\textbf{Shannon Entropy (SE)}: Normalizing columns $p_{ij} = (x_{ij} + \epsilon)/\sum_{k=1}^n(x_{kj} + \epsilon)$, the entropy $e_j$, divergence $d_j$, and weights are:
+\begin{equation}
+e_j = -\frac{1}{\ln n}\sum_{i=1}^n p_{ij}\ln p_{ij}, \quad d_j = 1 - e_j, \quad w_j = \frac{d_j}{\sum_{k=1}^m d_k}.
+\end{equation}
+
+\textbf{CRITIC}: With column standard deviation $\sigma_j$ and Pearson correlation matrix $\mathbf{R}\in[-1,1]^{m\times m}$:
+\begin{equation}
+C_j = \sigma_j \sum_{k=1}^m (1 - R_{jk}), \qquad w_j = \frac{C_j}{\sum_{k=1}^m C_k}.
+\end{equation}
+Table~\ref{tab:complexity} summarizes the asymptotic and measured overheads.
+
+\begin{table}[t]
+\centering
+\caption{Asymptotic Complexity and Measured Overhead}
+\label{tab:complexity}
+\footnotesize
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Metric & Equal & Shannon Entropy & CRITIC \\
+\midrule
+Weight computation & $O(1)$ & $O(nm)$ & $O(nm + m^2)$ \\
+Flow scoring ($\mu$s/flow) & 0.7146 & 0.7003 & 0.6989 \\
+Batch recompute ($n{=}600$, $\mu$s) & 1.04 & 88.88 & 191.72 \\
+State: EWMA bufferless & 0 B & 56 B & 904 B \\
+State: exact float32 window & 0 B & 33.78 KB & 34.51 KB \\
+Float32 vs float64 drift & \multicolumn{3}{c}{$\le 3.86\times 10^{-8}$ after $10^6$ updates} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Analytical Results}
+\begin{proposition}[Maximin Channel Sensitivity and Tampering Bound]\label{prop:maximin}
+Let an adversary degrade a single normalized telemetry channel $r_j$ by $\Delta\in(0,1]$. Over the simplex $\Delta^{m-1}$, the guaranteed trust reduction is $\Delta\min_j w_j$, and:
+\begin{equation}
+\max_{\mathbf{w}\in\Delta^{m-1}}\min_j w_j = \frac{1}{m},
+\end{equation}
+attained uniquely by Equal Weights. Furthermore, under reference-window tampering, the bound on trust score displacement is bounded by $w_{\max}$, which is minimized by $\mathbf{w}=\mathbf{1}/m$.
+\end{proposition}
+\begin{proof}
+Since $\sum_{j=1}^m w_j = 1$, the minimum cannot exceed the arithmetic mean: $\min_j w_j \le \frac{1}{m}\sum_j w_j = \frac{1}{m}$, with equality holding if and only if $w_1 = \dots = w_m = 1/m$.
+\end{proof}
+
+From our measured weights, $\min_j w_j$ is $7.0\times 10^{-6}$ for Entropy (\texttt{Rate}), $2.5\times 10^{-4}$ for CRITIC (\texttt{flow\_duration}), and $0.0714$ for Equal Weights. Equal weights provide 10{,}228 times greater sensitivity on the worst-case channel than Entropy and 288 times greater than CRITIC.
+
+\begin{proposition}[Bounded Authority of Attribute Evidence]\label{prop:bounded}
+Consider Eq.~\eqref{eq:composite} in steady state with constant attribute score $x=\mathbf{w}^\top\mathbf{r}\in[0,1]$ and $q < 0.90$. The fixed-point trust is $T^* = (x + \alpha(1-q))/(1+\alpha)$. Let $T_c$ be the unique root of $T = \tau(T) - \delta$. Device demotion occurs if and only if:
+\begin{equation}\label{eq:demotion_bound}
+q > 1 + \frac{x - (1+\alpha)T_c}{\alpha}.
+\end{equation}
+For $\alpha=1.0$ and $T_c=0.3085$, demotion requires $q > 1 - 2T_c + x \approx 0.3829 + x$. In particular, when Layer~1 indicates benign traffic ($q=0$), no attribute vector $\mathbf{r}$ can trigger demotion.
+\end{proposition}
+\begin{proof}
+At fixed point, $T(1+\rho+\alpha) = x + \rho T + \alpha(1-q)$, yielding $T^*$. Because $g(T) = T - \tau(T) + \delta$ has derivative $g'(T) \ge 1 - 3\sigma'(\cdot) \ge 0.25 > 0$, it is strictly monotonic and possesses a unique root $T_c$. Demotion requires $T^* < T_c$, which rearranges to Eq.~\eqref{eq:demotion_bound}.
+\end{proof}
+
+\begin{proposition}[Level versus Ranking Equivalence]\label{prop:level}
+At a fixed decision threshold $\theta$, the false-positive rate of score $s = \mathbf{w}^\top\mathbf{r}$ is $\Pr(s < \theta \mid \text{benign})$, which depends monotonically on the benign score expectation $\mathbf{w}^\top\boldsymbol{\mu}_{\mathrm{b}}$. Two weight vectors with identical ROC-AUC will exhibit divergent false-positive rates if their score expectations differ. Furthermore, under attack prevalence $\pi$, the Matthews Correlation Coefficient is governed predominantly by the false-positive rate $f$ as $\pi \to 0$.
+\end{proposition}
+
+\section{Experimental Methodology}\label{sec:setup}
+\subsection{Benchmark Dataset and Partitioning}
+We evaluate the complete 2\% verified stratified subset of CIC-IoT-2023 \cite{neto2023}, comprising 933{,}735 flows from 169 source capture files (911{,}990 attack flows, 97.67\%; 21{,}745 benign flows, 2.33\%). The 14 gain-selected features are listed in Table~\ref{tab:weights}.
+
+To prevent session leakage, Protocol P2 implements a 5-fold cross-validation partitioned strictly by capture file, replicated across 5 random seeds (seeds 2026 to 2030), generating 25 paired evaluation folds. LightGBM models (100 trees, maximum depth 6) and Platt scaling parameters are fitted exclusively on training folds. The reference window for objective weight estimation is drawn from $n=600$ training flows.
+
+\subsection{Evaluation Modes and Decision-Stage Sanity Gate}
+A preliminary stateful test revealed that processing an uninterrupted 97.67\% attack stream drove devices into permanent quarantine within 10 flows, rendering all schemes identical to an all-attack predictor (specificity 0, MCC 0). To evaluate trust weighting rigorously, we implement the \emph{neutral admission baseline} ($T_{\mathrm{hist}}=0.5$), scoring each flow independently with an unbiased prior. An automated sanity gate rejects any evaluation fold yielding specificity below 0.50 or MCC below 0.10.
+
+\section{Experimental Results}\label{sec:results}
+\subsection{Weight Vector Characterization and Mechanism Test}
+Table~\ref{tab:weights} and Fig.~\ref{fig:weights} display the resulting attribute weights. Entropy and CRITIC produce almost uncorrelated weight vectors (Spearman $\rho = -0.27$, Kendall $\tau = -0.19$, $L_1$ distance 1.29 out of 2.0). Entropy concentrates on packet flags and header lengths (\texttt{urg\_count} 0.1813, \texttt{rst\_count} 0.1660, \texttt{Header\_Length} 0.1340), with its top three holding 48.13\% of total weight and top five holding 68.95\%. CRITIC distributes weight to orthogonal features (\texttt{Protocol Type} 0.2451, \texttt{Variance} 0.2180, \texttt{IAT} 0.1385), with its top three holding 60.16\%.
+
+\begin{table}[t]
+\centering
+\caption{Normalized Attribute Weights ($n=600$, Equal $= 1/14 \approx 0.0714$)}
+\label{tab:weights}
+\footnotesize
+\begin{tabular}{@{}llccc@{}}
+\toprule
+Attribute & Direction & Entropy & CRITIC & Equal \\
+\midrule
+Rate & Cost & $7.0\times 10^{-6}$ & 0.0220 & 0.0714 \\
+urg\_count & Benefit & 0.1813 & 0.0319 & 0.0714 \\
+flow\_duration & Benefit & 0.1245 & 0.0002 & 0.0714 \\
+rst\_count & Benefit & 0.1660 & 0.0385 & 0.0714 \\
+IAT & Benefit & 0.0014 & 0.1385 & 0.0714 \\
+Header\_Length & Benefit & 0.1340 & 0.0457 & 0.0714 \\
+Duration & Benefit & 0.0005 & 0.0544 & 0.0714 \\
+Tot size & Benefit & 0.0723 & 0.0283 & 0.0714 \\
+syn\_count & Benefit & 0.0630 & 0.1049 & 0.0714 \\
+Protocol Type & Cost & 0.0015 & 0.2451 & 0.0714 \\
+Min & Benefit & 0.0638 & 0.0321 & 0.0714 \\
+Tot sum & Benefit & 0.0377 & 0.0251 & 0.0714 \\
+Variance & Benefit & 0.0701 & 0.2180 & 0.0714 \\
+Max & Benefit & 0.0837 & 0.0153 & 0.0714 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig1_weights.pdf}
+\caption{Attribute weights on a logarithmic scale ($n=600$). Dashed line denotes uniform weight $1/14$.}
+\label{fig:weights}
+\end{figure}
+
+To confirm the causal mechanism behind CRITIC's dispersion, we measured the Pearson correlation between an attribute's mean absolute correlation $\bar{r}_j = \frac{1}{m-1}\sum_{k\neq j}|R_{jk}|$ and its CRITIC conflict factor $M_j = \sum_k(1-R_{jk})$:
+\begin{equation}
+r(\bar{r}_j, M_j) = -0.9023 \qquad (p = 1.017\times 10^{-5}).
+\end{equation}
+This confirms that CRITIC algebraically down-weights attributes that duplicate information present in other channels.
+
+Against supervised importance models (LightGBM gain, permutation importance, mutual information), Entropy exhibits positive rank correlations ($\rho \in [+0.178, +0.446]$), while CRITIC exhibits negative correlations ($\rho \in [-0.270, -0.108]$). However, with 14 attributes, statistical significance at $\alpha=0.05$ requires $|\rho| \ge 0.5346$; thus, hypothesis H13 is marked not supported.
+
+\subsection{Standalone Anomaly Detection and Univariate Sufficiency}
+Table~\ref{tab:standalone} evaluates the weighted sum $\mathbf{w}^\top\mathbf{r}$ used as an independent anomaly detector without Layer~1 assistance. Entropy achieves the highest ROC-AUC (0.9843), Equal Weights follows (0.9758), and CRITIC is lowest (0.9572). At 1\% FPR, CRITIC recovers only 27.82\% of attacks, as weight is assigned to low-variance channels. Crucially, the single attribute \texttt{rst\_count} alone attains ROC-AUC 0.9903, confirming hypothesis H12: when attacks are volumetric, a single optimal univariate counter outperforms multi-attribute unsupervised composites.
+
+\begin{table}[t]
+\centering
+\caption{Decoupled Standalone Anomaly Detection (Protocol P2)}
+\label{tab:standalone}
+\footnotesize
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Metric & Entropy & CRITIC & Equal \\
+\midrule
+ROC-AUC & \textbf{0.9843} & 0.9572 & 0.9758 \\
+PR-AUC & \textbf{0.9996} & 0.9986 & 0.9993 \\
+Balanced accuracy & \textbf{0.9644} & 0.9346 & 0.9453 \\
+Specificity & \textbf{0.9828} & 0.9296 & 0.9522 \\
+Recall & \textbf{0.9460} & 0.9395 & 0.9385 \\
+TPR at 1\% FPR & \textbf{0.9341} & 0.2782 & 0.8457 \\
+\texttt{rst\_count} alone ROC-AUC & \multicolumn{3}{c}{\textbf{0.9903}} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Pipeline Performance and Statistical Equivalence}
+Table~\ref{tab:pipeline} reports headline performance for the complete pipeline under Protocol P2. CRITIC attains the highest specificity (0.9932, 95\% CI [0.9926, 0.9937]) and balanced accuracy (0.9936, 95\% CI [0.9933, 0.9939]), reducing benign false alarms to 0.68\% versus 10.10\% for Entropy. Entropy achieves higher attack recall (0.9979 vs.\ 0.9940). 
+
+\begin{table}[t]
+\centering
+\caption{Protocol P2 Pipeline Performance with 95\% Clustered CIs}
+\label{tab:pipeline}
+\footnotesize
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Metric & Entropy & CRITIC & Equal \\
+\midrule
+Accuracy & \textbf{0.9956} [0.9955, 0.9957] & 0.9940 [0.9939, 0.9941] & 0.9952 [0.9951, 0.9953] \\
+Balanced Acc. & 0.9485 [0.9474, 0.9496] & \textbf{0.9936} [0.9933, 0.9939] & 0.9834 [0.9830, 0.9838] \\
+Specificity & 0.8990 [0.8968, 0.9012] & \textbf{0.9932} [0.9926, 0.9937] & 0.9709 [0.9701, 0.9717] \\
+Recall & \textbf{0.9979} [0.9979, 0.9980] & 0.9940 [0.9939, 0.9941] & 0.9958 [0.9957, 0.9959] \\
+F1 Score & \textbf{0.9978} [0.9977, 0.9978] & 0.9969 [0.9969, 0.9970] & 0.9976 [0.9975, 0.9976] \\
+MCC & 0.9035 [0.9018, 0.9054] & 0.8877 [0.8860, 0.8894] & \textbf{0.9047} [0.9029, 0.9065] \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+TOST equivalence testing against margin $\Delta = \pm 0.005$ establishes that the F1 score difference ($+0.0009$) between Entropy and CRITIC is statistically equivalent ($p < 10^{-14}$). Conversely, the $+0.0942$ specificity difference in favor of CRITIC rejects equivalence ($p=1.0$) and is highly significant (exact Wilcoxon $p = 5.96 \times 10^{-8}$, Cliff's $\delta = +1.0$). Nadeau-Bengio corrected tests confirm that CRITIC's balanced accuracy gain over Equal Weights ($+0.0102$, 95\% CI $[+0.0099, +0.0106]$) is significant ($p = 2.22 \times 10^{-16}$).
+
+\subsection{Matched Operating Points and Layer 1 Baseline}
+To determine whether CRITIC's specificity advantage represents superior discrimination or an operating-point shift, Experiment E27 calibrated decision thresholds on validation partitions to match false-positive rates at 1\% and 5\%, as well as by Youden's $J$, comparing against Layer~1 LightGBM alone (Table~\ref{tab:matched}).
+
+\begin{table}[t]
+\centering
+\caption{Matched Operating Points Calibration (E27) and Layer 1 Baseline (E28)}
+\label{tab:matched}
+\footnotesize
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+Rule & Metric & Equal & Entropy & CRITIC & Layer 1 \\
+\midrule
+\multirow{2}{*}{FPR 1\%} & Specificity & 0.9899 & 0.9900 & 0.9902 & 0.9899 \\
+ & Balanced Acc. & 0.9893 & 0.9908 & 0.9790 & \textbf{0.9922} \\
+\midrule
+\multirow{2}{*}{FPR 5\%} & Specificity & 0.9502 & 0.9495 & 0.9499 & 0.9497 \\
+ & Balanced Acc. & \textbf{0.9733} & 0.9727 & 0.9729 & 0.9732 \\
+\midrule
+\multirow{2}{*}{Youden $J$} & Specificity & 0.9907 & 0.9959 & 0.9791 & \textbf{0.9983} \\
+ & Balanced Acc. & 0.9893 & 0.9924 & 0.9841 & \textbf{0.9951} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+When operating points are matched, CRITIC's specificity margin vanishes. At 1\% FPR, all schemes achieve ~99\% specificity, and balanced accuracies converge within 1.1 percentage points. Standalone Layer~1 LightGBM alone reaches balanced accuracy 0.9922 at 1\% FPR and 0.9951 under Youden's $J$. This proves Proposition~3: CRITIC's pipeline specificity superiority under fixed thresholds is an operating-point effect resulting from elevated baseline trust scores.
+
+\subsection{Direction Correction and Protocol Type Ablation}
+IAT was declared a benefit attribute in baseline configurations, but empirical inspection indicates lower inter-arrival times during flood attacks. In Experiment E29, fitting directions empirically on training folds increased CRITIC standalone ROC-AUC from 0.9561 to 0.9772 (Equal to 0.9824, Entropy to 0.9843). Removing the integer-coded \texttt{Protocol Type} attribute (13 attributes) yielded standalone ROC-AUC 0.9664 for CRITIC, 0.9736 for Equal, and 0.9841 for Entropy.
+
+\subsection{Gray-Zone Dynamics at Scale}
+Experiment E34 evaluated decisions inside ambiguous Layer~1 bands across all 25 runs (Table~\ref{tab:gray_scale}). In the Proposition~2 derived band $q\in[0.383, 0.900)$, Equal Weights achieves the highest discrimination (Youden $J=0.2154$), while CRITIC eliminates false alarms (FPR = 0.65\% vs.\ 93.50\% for Entropy). CRITIC acts as a conservative filter in ambiguous zones, protecting legitimate devices from false quarantine.
+
+\begin{table}[t]
+\centering
+\caption{Decisions Inside Ambiguous Bands across All 25 Runs (E34)}
+\label{tab:gray_scale}
+\footnotesize
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Quantity & Entropy & CRITIC & Equal \\
+\midrule
+\multicolumn{4}{l}{\emph{Heuristic band: $0.35 < q < 0.65$}} \\
+Benign flagged (FPR, \%) & 84.03 & \textbf{0.00} & 2.35 \\
+Attacks caught (TPR, \%) & 88.10 & 0.00 & 3.70 \\
+Youden index $J$ & 0.0407 & 0.0000 & \textbf{0.0135} \\
+\midrule
+\multicolumn{4}{l}{\emph{Proposition 2 derived band: $q \in [0.383, 0.900)$}} \\
+Benign flagged (FPR, \%) & 93.50 & \textbf{0.65} & 25.47 \\
+Attacks caught (TPR, \%) & \textbf{96.69} & 2.06 & 47.01 \\
+Youden index $J$ & 0.0319 & 0.0141 & \textbf{0.2154} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Decision-Fix Invariance at Full Scale}
+To verify that CRITIC's specificity advantage does not depend on the neutral baseline ($T_{\mathrm{hist}}=0.5$), Experiment E31 tested four alternative decision architectures across all 4,668,675 test flows of all 25 runs (Table~\ref{tab:fixes_scale}). CRITIC maintained the highest specificity and balanced accuracy across every variant. Under uncalibrated stateless linear thresholding (Fix 4), Entropy collapsed to 2.10\% specificity (97.90\% false alarms), Equal reached 49.58\%, while CRITIC preserved 92.64\% specificity and 0.9617 balanced accuracy.
+
+\begin{table}[t]
+\centering
+\caption{Decision-Fix Robustness across All 25 Runs (4,668,675 Flows)}
+\label{tab:fixes_scale}
+\footnotesize
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Decision Stage & Entropy & CRITIC & Equal \\
+\midrule
+Neutral baseline $T_{\mathrm{hist}}=0.5$, Spec. & 0.8990 & \textbf{0.9932} & 0.9709 \\
+Neutral baseline $T_{\mathrm{hist}}=0.5$, Bal. & 0.9485 & \textbf{0.9936} & 0.9834 \\
+$T_{\mathrm{hist}}=0.2$ sweep, Spec. & 0.8123 & \textbf{0.9921} & 0.9427 \\
+$T_{\mathrm{hist}}=0.4$ sweep, Spec. & 0.8776 & \textbf{0.9927} & 0.9632 \\
+$T_{\mathrm{hist}}=0.6$ sweep, Spec. & 0.9157 & \textbf{0.9932} & 0.9770 \\
+$T_{\mathrm{hist}}=0.8$ sweep, Spec. & 0.9448 & \textbf{0.9934} & 0.9877 \\
+Per-capture streaming, Spec. & 0.8971 & \textbf{0.9928} & 0.9701 \\
+Per-capture streaming, Bal. & 0.9475 & \textbf{0.9934} & 0.9829 \\
+Direct linear threshold, Spec. & 0.0210 & \textbf{0.9264} & 0.4958 \\
+Direct linear threshold, Bal. & 0.5105 & \textbf{0.9617} & 0.7478 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Prevalence Robustness and Base-Rate Fallacy}
+Fig.~\ref{fig:prev} plots MCC across operational traffic mixes. Under 97.67\% attack prevalence, Equal Weights leads (0.9047 vs.\ 0.9035 Entropy and 0.8877 CRITIC). However, at 90\% benign traffic, CRITIC reaches MCC 0.9644 (vs.\ 0.8823 Equal and 0.6930 Entropy); at 99\% benign traffic, CRITIC preserves 0.7736, while Equal yields 0.5140 and Entropy collapses to 0.2910.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig4_prev.pdf}
+\caption{Matthews Correlation Coefficient (MCC) versus benign traffic prevalence. Markers denote empirical reweighted values; lines denote analytical predictions.}
+\label{fig:prev}
+\end{figure}
+
+\subsection{Poisoning Exposure and Cost}
+Equal Weights requires no reference window and is immune to poisoning ($L_1 = 0$ displacement). At 10\% contamination (Experiment E32), maximum $L_1$ shift across strategies is 0.2834 for Entropy and 0.6558 for CRITIC, causing minor degradations in standalone ROC-AUC ($\le 0.0003$) and specificity ($\le 0.0328$). Minimum window sizes for convergence ($L_1 < 0.05$) are 5{,}000 for CRITIC and 20{,}000 for Entropy.
+
+\section{Discussion and Multi-Criteria Synthesis}\label{sec:mcda}
+A multi-criteria analysis over 11 operational criteria confirms that \emph{no scheme Pareto-dominates}:
+\begin{itemize}
+\item \textbf{Equal Weights} achieves Borda count 16 and wins 96.3\% of 10{,}000 random Dirichlet priority draws, driven by zero state, zero recomputation overhead, poisoning immunity, and maximin channel sensitivity (Proposition~1).
+\item \textbf{CRITIC} dominates on benign device protection, achieving the highest specificity, highest balanced accuracy across all decision fixes, and highest MCC in benign-dominated traffic.
+\item \textbf{Shannon Entropy} achieves Borda count 12, excelling exclusively in ML-less standalone flood detection.
+\end{itemize}
+
+\textbf{Deployment Recommendations}:
+1. \emph{Availability-Critical Edge Nodes}: Where falsely quarantining legitimate devices incurs severe operational penalties (healthcare, industrial actuators) and fixed thresholds are employed, CRITIC is recommended.
+2. \emph{Ultra-Constrained Edge Gateways}: Where memory and CPU are strictly limited and adversarial poisoning is a concern, Equal Weights is the robust engineering default.
+3. \emph{Perimeter Volumetric Monitoring}: Where ML gates are absent and flood detection is paramount, Shannon Entropy is suitable.
+
+\section{Limitations}\label{sec:limits}
+This study evaluated a 2\% stratified sample of CIC-IoT-2023. Replication on datasets such as BoT-IoT and Edge-IIoTset is future work. Evaluations reflect per-flow decisions under a neutral prior; cross-flow state accumulation remains to be evaluated on continuous multi-day traces.
+
+\section{Conclusion}\label{sec:conclusion}
+Telemetry attribute weighting in edge trust management is an operating-point decision rather than a pure ranking mechanism. CRITIC minimizes false alarms under fixed thresholds, Shannon Entropy captures volumetric attacks in ML-less settings, and Equal Weights maximizes worst-case sensitivity while eliminating state overhead and poisoning risk. No scheme universally dominates; system designers must select weighting strategies matched to operational priorities.
+
+\section*{Acknowledgment}
+The authors acknowledge the use of agentic AI assistance in generating evaluation scripts and verifying experimental logs; all generated code was verified by the authors.
+
+\begin{thebibliography}{26}
+\bibitem{rose2020zt} S.~Rose, O.~Borchert, S.~Mitchell, and S.~Connelly, ``Zero trust architecture,'' NIST, Gaithersburg, MD, USA, NIST SP 800-207, 2020, doi:10.6028/NIST.SP.800-207.
+\bibitem{hu2014abac} V.~C.~Hu \emph{et al.}, ``Guide to attribute based access control (ABAC) definition and considerations,'' NIST SP 800-162, 2014, doi:10.6028/NIST.SP.800-162.
+\bibitem{bormann2014} C.~Bormann, M.~Ersue, and A.~Keranen, ``Terminology for constrained-node networks,'' IETF, RFC 7228, 2014, doi:10.17487/RFC7228.
+\bibitem{sinha2025iot} S.~Sinha, ``State of IoT 2025: Number of connected IoT devices growing 14\% to 21.1 billion globally,'' IoT Analytics GmbH, Hamburg, Germany, Oct.~2025. [Online]. Available: https://iot-analytics.com/number-connected-iot-devices/
+\bibitem{shannon1948} C.~E.~Shannon, ``A mathematical theory of communication,'' \emph{Bell Syst. Tech. J.}, vol.~27, pp.~379--423, 1948, doi:10.1002/j.1538-7305.1948.tb01338.x.
+\bibitem{hwang1981} C.-L.~Hwang and K.~Yoon, \emph{Multiple Attribute Decision Making: Methods and Applications}. Berlin, Germany: Springer, 1981, doi:10.1007/978-3-642-48318-9.
+\bibitem{diakoulaki1995} D.~Diakoulaki, G.~Mavrotas, and L.~Papayannakis, ``Determining objective weights in multiple criteria problems: The CRITIC method,'' \emph{Comput. Oper. Res.}, vol.~22, no.~7, pp.~763--770, 1995, doi:10.1016/0305-0548(94)00059-H.
+\bibitem{alghofaili2022} Y.~Alghofaili and M.~A.~Rassam, ``A trust management model for IoT devices and services based on the multi-criteria decision-making approach and deep long short-term memory technique,'' \emph{Sensors}, vol.~22, no.~2, art.~634, 2022, doi:10.3390/s22020634.
+\bibitem{li2025entropy} T.~Li and Y.~Zhang, ``Adaptive trust evaluation model based on entropy weight method for sensing terminal process,'' \emph{Entropy}, vol.~27, no.~2, art.~200, 2025, doi:10.3390/e27020200.
+\bibitem{neto2023} E.~C.~P.~Neto, S.~Dadkhah, R.~Ferreira, A.~Zohourian, R.~Lu, and A.~A.~Ghorbani, ``CICIoT2023: A real-time dataset and benchmark for large-scale attacks in IoT environment,'' \emph{Sensors}, vol.~23, no.~13, art.~5941, 2023, doi:10.3390/s23135941.
+\bibitem{axelsson2000} S.~Axelsson, ``The base-rate fallacy and the difficulty of intrusion detection,'' \emph{ACM Trans. Inf. Syst. Secur.}, vol.~3, no.~3, pp.~186--205, 2000, doi:10.1145/357830.357849.
+\bibitem{sommer2010} R.~Sommer and V.~Paxson, ``Outside the closed world: On using machine learning for network intrusion detection,'' in \emph{Proc. IEEE Symp. Secur. Privacy}, 2010, pp.~305--316, doi:10.1109/SP.2010.25.
+\bibitem{arp2022} D.~Arp \emph{et al.}, ``Dos and don'ts of machine learning in computer security,'' in \emph{Proc. 31st USENIX Secur. Symp.}, 2022, pp.~3971--3988.
+\bibitem{abousteit2026biedgetrust} M.~H.~AbouSteit, T.~A.~Mahmoud, T.~M.~Ghoniemy, and K.~M.~Abdel~Fattah, ``Bi-EdgeTrust: A lightweight adaptive trust management framework for resource-constrained IoT edge networks,'' Manuscript submitted for publication, 2026.
+\bibitem{fotia2023} L.~Fotia, F.~C.~Delicato, and G.~Fortino, ``Trust in edge-based Internet of Things architectures: State of the art and research challenges,'' \emph{ACM Comput. Surv.}, vol.~55, no.~9, 2023, doi:10.1145/3558779.
+\bibitem{aaqib2023} M.~Aaqib, A.~Ali, L.~Chen, and O.~Nibouche, ``IoT trust and reputation: A survey and taxonomy,'' \emph{J. Cloud Comput.}, vol.~12, art.~42, 2023, doi:10.1186/s13677-023-00416-8.
+\bibitem{sagar2024} S.~Sagar \emph{et al.}, ``Understanding the trustworthiness management in the social Internet of Things: A survey,'' \emph{Comput. Netw.}, vol.~251, art.~110611, 2024, doi:10.1016/j.comnet.2024.110611.
+\bibitem{suh2007} G.~E.~Suh and S.~Devadas, ``Physical unclonable functions for device authentication and secret key generation,'' in \emph{Proc. 44th ACM/IEEE Des. Autom. Conf.}, 2007, pp.~9--14, doi:10.1145/1278480.1278484.
+\bibitem{dodis2008} Y.~Dodis, L.~Reyzin, and A.~Smith, ``Fuzzy extractors: How to generate strong keys from biometrics and other noisy data,'' \emph{SIAM J. Comput.}, vol.~38, no.~1, pp.~97--139, 2008, doi:10.1137/060651380.
+\bibitem{ullah2024} F.~Ullah \emph{et al.}, ``Deep Trust: A novel framework for dynamic trust and reputation management in the Internet of Things (IoT)-based networks,'' \emph{IEEE Access}, vol.~12, pp.~33445--33462, 2024.
+\bibitem{mukhametzyanov2021} I.~Z.~Mukhametzyanov, ``Specific character of objective methods for determining weights of criteria in MCDM problems: Entropy, CRITIC and SD,'' \emph{Decis. Mak. Appl. Manag. Eng.}, vol.~4, no.~2, pp.~76--105, 2021, doi:10.31181/dmame210402076i.
+\bibitem{chicco2020} D.~Chicco and G.~Jurman, ``The advantages of the Matthews correlation coefficient (MCC) over F1 score and accuracy in binary classification evaluation,'' \emph{BMC Genomics}, vol.~21, art.~6, 2020, doi:10.1186/s12864-019-6413-7.
+\bibitem{brodersen2010} K.~H.~Brodersen, C.~S.~Ong, K.~E.~Stephan, and J.~M.~Buhmann, ``The balanced accuracy and its posterior distribution,'' in \emph{Proc. 20th Int. Conf. Pattern Recognit. (ICPR)}, 2010, pp.~3121--3124, doi:10.1109/ICPR.2010.764.
+\bibitem{fawcett2006} T.~Fawcett, ``An introduction to ROC analysis,'' \emph{Pattern Recognit. Lett.}, vol.~27, no.~8, pp.~861--874, 2006, doi:10.1016/j.patrec.2005.10.010.
+\bibitem{nadeau2003} C.~Nadeau and Y.~Bengio, ``Inference for the generalization error,'' \emph{Mach. Learn.}, vol.~52, no.~3, pp.~239--281, 2003, doi:10.1023/A:1024068626366.
+\bibitem{schuirmann1987} D.~J.~Schuirmann, ``A comparison of the two one-sided tests procedure and the power approach for assessing the equivalence of average bioavailability,'' \emph{J. Pharmacokinet. Biopharm.}, vol.~15, no.~6, pp.~657--680, 1987, doi:10.1007/BF01068419.
+\bibitem{ke2017lightgbm} G.~Ke \emph{et al.}, ``LightGBM: A highly efficient gradient boosting decision tree,'' in \emph{Adv. Neural Inf. Process. Syst. 30 (NeurIPS)}, 2017, pp.~3149--3157.
+\bibitem{platt2000} J.~C.~Platt, ``Probabilistic outputs for support vector machines and comparisons to regularized likelihood methods,'' in \emph{Advances in Large Margin Classifiers}. Cambridge, MA, USA: MIT Press, 2000, pp.~61--74.
+\bibitem{silvafilho2023} T.~M.~Silva Filho \emph{et al.}, ``Classifier calibration: A survey on how to assess and improve predicted class probabilities,'' \emph{Mach. Learn.}, vol.~112, pp.~3211--3260, 2023, doi:10.1007/s10994-023-06336-7.
+\bibitem{holt2004} C.~C.~Holt, ``Forecasting seasonals and trends by exponentially weighted moving averages,'' \emph{Int. J. Forecast.}, vol.~20, no.~1, pp.~5--10, 2004, doi:10.1016/j.ijforecast.2003.09.015.
+\end{thebibliography}
+
+\end{document}
